@@ -23,6 +23,7 @@ if [ -n "$weekly" ]; then
 Use the bin/ scripts; the umami-tymbr and gsc-tymbr MCP servers are not configured. For Search Console pass --site for \
 both sc-domain:tymbrapp.com (primary) and sc-domain:tymbers.com. Write only docs/analytics/digests/$day.md and don't commit." \
     </dev/null || notify "weekly digest failed"
+  [ -s "docs/analytics/digests/$day.md" ] || notify "weekly digest not written"
 fi
 
 U=/api/websites/8d417ad6-174b-40b1-af12-02da98e6b34e
@@ -72,14 +73,16 @@ headline>", plain text, at most about 30 lines, plain bullets and no tables:
 - Watch: one or two lines on what changed meaningfully, or "Nothing unusual."
 $weekly
 
-After the send succeeds, archive the box report thread (unlabel_thread, label INBOX), if there was one.
+After the send succeeds, add the INBOX label to the message you sent (label_message, labelIds ["INBOX"]): mail
+sent to yourself lands only in Sent otherwise. Then archive the box report thread (unlabel_thread, label INBOX), if
+there was one.
 Your final reply is saved as the local copy: the exact email body, then a last line "SENT <message id>" only if
 send_message returned success, otherwise a last line "NOT SENT: <reason>".
 EOF
 claude -p --model sonnet --permission-mode auto --disallowedTools "Write Edit NotebookEdit" --allowedTools \
   "Bash(node bin/umami.mjs *)" "Bash(node bin/ga4.mjs *)" \
   mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread \
-  mcp__claude_ai_Gmail__unlabel_thread mcp__sentry__find_organizations mcp__sentry__find_projects \
+  mcp__claude_ai_Gmail__unlabel_thread mcp__claude_ai_Gmail__label_message mcp__sentry__find_organizations mcp__sentry__find_projects \
   mcp__sentry__search_issues mcp__sentry__get_issue_details mcp__sentry__find_monitors mcp__sentry__get_monitor_details \
   -- "$(cat "$out/.prompt")" </dev/null >"$out/$day.md"
 tail -1 "$out/$day.md" | grep -q '^SENT ' || notify "email not sent: $(tail -1 "$out/$day.md" | tr -d '"\\\\' | cut -c1-80)"

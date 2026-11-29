@@ -21,5 +21,7 @@
 		<key>Minute</key>
 		<integer>30</integer>
 	</dict>
+	<key>StandardErrorPath</key>
+	<string>/tmp/tymbr-morning.err</string>
 </dict>
 </plist>
