@@ -18,6 +18,18 @@ by `setup_claude` (runs in `first-day-install.sh`, or standalone:
 - `claude/hooks/` is a reference library (test-safety guard, scoped lint) to copy into
   project repos' `.claude/hooks/` — not auto-installed.
 
+### 1Password with Claude
+
+- Install `op` (`brew install 1password-cli`). Agents run it as service accounts whose tokens
+  sit in Keychain (`op-job-fit-apply`, `op-household`), so no Touch ID prompts.
+- Website sign-ins use Chrome autofill: Claude opens the sign-in page, lets autofill fill it and
+  clicks Sign In. Clicking into a login field opens 1Password's inline menu, which blocks Claude in Chrome.
+- Don't install the "1Password Developer Tools" plugin (claude.ai, Desktop or Claude Code). Its
+  `1password-mcp` writes into 1Password's group container, so macOS asks "claude would like to
+  access data from other apps" every time Claude Desktop starts a session, and Allow doesn't
+  stick. If it's installed through claude.ai, remove it in Claude Desktop's plugin settings;
+  turning it off in `~/.claude/settings.json` doesn't stop Desktop's sessions.
+
 ## Disk guard
 
 `bin/disk-guard.sh` runs hourly via launchd and **only notifies — it never deletes**. It warns
