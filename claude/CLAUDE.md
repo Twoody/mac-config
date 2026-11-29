@@ -21,6 +21,7 @@
 - Before PR/review/GitHub work, verify `gh auth status`.
 - Prefer absolute paths — cwd can reset between Bash calls; verify location before greps/builds.
 - Remote/prod shell commands must be POSIX-sh-safe (no bash-only `source`; use `. ./file`).
+- The Bash tool runs zsh: an unquoted `$VAR` is never split, so `for f in $FILES` runs once. Loop over literal quoted paths, and check `git log`, `git status` or `ls` before reporting that a loop did its work.
 
 ## Long-running jobs
 - Any local job expected to exceed ~45 minutes (builds, prerenders, full sweeps): detach with
@@ -30,3 +31,5 @@
 ## Parallel subagents
 - Follow the /sdd contract (~/.claude/commands/sdd.md): strictly disjoint file scopes per agent,
   scoped tests only (never each other's suites), hermetic mocks, controller-verified integration.
+- Workflow scripts: set `model` on every `agent()` call (Sonnet for research, fetches and records; Opus where
+  judgment or final writing needs it). Agents left unset inherit the session, and a Fable session costs 2x Opus.
