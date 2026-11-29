@@ -23,6 +23,13 @@
 - Remote/prod shell commands must be POSIX-sh-safe (no bash-only `source`; use `. ./file`).
 - The Bash tool runs zsh: an unquoted `$VAR` is never split, so `for f in $FILES` runs once. Loop over literal quoted paths, and check `git log`, `git status` or `ls` before reporting that a loop did its work.
 
+## AWS
+- Sessions run as SSO role ClaudeOps (`AWS_PROFILE=claude`): reads anywhere, writes only tymbr releases (ECR
+  `tymbr-*`, `/tymbr/prod/version-*`, Lightsail ports). Any other write, `terraform apply` included: ask once to
+  use admin, then run it yourself with `--profile admin` (`AWS_PROFILE=admin terraform apply`); never hand the
+  step to Tanner. Ask before a write, not after an AccessDenied, so a terraform apply can't half-land.
+  Expired token: he runs `! aws sso login --sso-session tanner`.
+
 ## Long-running jobs
 - Any local job expected to exceed ~45 minutes (builds, prerenders, full sweeps): detach with
   `nohup … & disown` from a quick foreground command — background Bash tasks are killed at ~1h
