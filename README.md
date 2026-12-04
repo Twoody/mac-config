@@ -48,6 +48,11 @@ Installed by `setup_diskguard` (runs in `first-day-install.sh`, or standalone:
   to 99% and took Docker Desktop down with it — the engine crash-loops when its VM can't write,
   which looks nothing like a disk problem. Prune commands are in the script's header.
 
+`bin/tymbr-morning.sh` emails the Tymbr morning report (Umami, GA4, Search Console, Sentry, the box's KPI email)
+daily at 06:30 via `launchd/com.twoody.tymbr-morning.plist` (symlinked into `~/Library/LaunchAgents`; fires on
+wake), and writes the weekly analytics digest on Mondays. It lives here because the tymbr checkout flips branches.
+Install: `ln -s ~/install-scripts/launchd/com.twoody.tymbr-morning.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.twoody.tymbr-morning.plist`.
+
 `bin/disk-cleanup.sh` runs weekly (Monday 10:00, or on wake if the Mac was asleep) and
 **does delete**: Chrome `code_sign_clone` dirs older than a day (chrome-devtools-mcp leaves one
 per launch) and Docker images, stopped containers, networks and build cache older than 7 days.

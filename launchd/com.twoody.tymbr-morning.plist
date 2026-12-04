@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Tymbr morning report, daily 06:30 (bin/tymbr-morning.sh). StartCalendarInterval (not cron) so a run missed
+  while the laptop slept fires on wake. sh -c expands $HOME; see com.twoody.diskguard.plist for why.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.twoody.tymbr-morning</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>"$HOME/install-scripts/bin/tymbr-morning.sh"</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>6</integer>
+		<key>Minute</key>
+		<integer>30</integer>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/tmp/tymbr-morning.err</string>
+</dict>
+</plist>
