@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Tymbr release trigger (bin/tymbr-release-trigger.sh): polls origin/main every 10 minutes and runs the store-release
+  skill's post-merge phase when a release lands. An interval missed while the Mac slept fires on wake; RunAtLoad
+  checks at login. sh -c expands $HOME; see com.twoody.diskguard.plist for why.
+  Install: ln -s ~/install-scripts/launchd/com.twoody.tymbr-release-trigger.plist ~/Library/LaunchAgents/ &&
+           launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.twoody.tymbr-release-trigger.plist
+  Off:     launchctl bootout gui/$(id -u)/com.twoody.tymbr-release-trigger
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.twoody.tymbr-release-trigger</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>"$HOME/install-scripts/bin/tymbr-release-trigger.sh"</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/tmp/tymbr-release-trigger.err</string>
+</dict>
+</plist>
