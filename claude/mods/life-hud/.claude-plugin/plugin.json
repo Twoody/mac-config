@@ -1,1 +1,1 @@
-{ "name": "life-hud", "version": "0.1.0", "description": "Above the prompt: each Desktop routine's last run and state, and Life's due counts; a toast when the context passes 300k and 500k tokens.", "types": "./types/index.d.ts" }
+{ "name": "life-hud", "version": "0.1.0", "description": "Above the prompt: each Desktop routine and launchd job, Life's due counts and the job hunt's counts; a toast when the context passes 300k and 500k tokens.", "types": "./types/index.d.ts" }
