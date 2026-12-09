@@ -13,6 +13,7 @@
 # Log: ~/Library/Logs/tymbr-release-trigger.log; each run's report: ~/Library/Logs/tymbr-release-trigger/.
 # Test without launching claude: DRY_RUN=1 sh <this file>, or touch $state/dry-run so launchd's own runs are dry.
 # Replay a merge: write its parent's SHA to $state/last-sha.
+case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 AWS_PROFILE=claude   # launchd has no shell env; the ClaudeOps SSO role reads SSM
 export PATH AWS_PROFILE
