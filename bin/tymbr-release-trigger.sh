@@ -16,7 +16,10 @@
 case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 AWS_PROFILE=claude   # launchd has no shell env; the ClaudeOps SSO role reads SSM
-export PATH AWS_PROFILE
+# A dead connection fails in about a minute instead of hanging: on 2026-12-09 an ls-remote's ssh waited 5 hours,
+# and launchd starts no new run while one is running.
+GIT_SSH_COMMAND='ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4'
+export PATH AWS_PROFILE GIT_SSH_COMMAND
 repo="$HOME/workspace/personal/tymbr" state="$HOME/.local/state/tymbr-release-trigger"
 out="$HOME/Library/Logs/tymbr-release-trigger" wt="$HOME/workspace/personal/tymbr/.claude/worktrees/release-trigger"
 mkdir -p "$state" "$out"
