@@ -1,2 +1,2 @@
 #!/bin/sh
-claude --model claude-haiku-4-5-20251001 -p "/commit-commands:commit"
+claude --model haiku -p "Check the current Git status and staged changes (\`git diff --cached\`). (1) If there are staged changes: Review the diff, write a clear, concise commit message following Conventional Commits (e.g., \`feat:\`, \`fix:\`, \`chore:\`), and commit the staged changes. Do not stage any unstaged files. (2) If there are no staged changes: Do not commit anything and simply report that the staging area is empty."
