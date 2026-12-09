@@ -112,6 +112,9 @@ test('local routines: off, a failed exit, and a loaded exit-0 job that stopped r
   // the floor: a 10-minute job 30 minutes late (a Mac just awake) is not stale yet
   const woke = localRow([{ label: 'com.twoody.x', lastMs: now - 30 * 60_000, gapMin: 10 }], launchctlList('-\t0\tcom.twoody.x'), now)
   expect(text(woke.row)).toBe('Local Routines: all 1 OK')
+  // a running job is OK however long since it started: a release run outlasts a 10-minute gap
+  const busy = localRow([{ label: 'com.twoody.x', lastMs: now - 5 * 3_600_000, gapMin: 10 }], launchctlList('77\t0\tcom.twoody.x'), now)
+  expect(text(busy.row)).toBe('Local Routines: all 1 OK')
 })
 
 test('a row whose check broke says so in red, its reason cut to 40 characters', () => {
