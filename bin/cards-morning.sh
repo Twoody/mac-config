@@ -7,6 +7,7 @@
 # "Cards box report" email (bin/lightsail/daily-report.sh) from Gmail, and mails the report to the owner.
 # Log: ~/Library/Logs/cards-morning.log; reports: ~/Library/Logs/cards-morning/.
 # Test: launchctl kickstart -k gui/$(id -u)/com.twoody.cards-morning   (WEEKLY=1 sh <this file> also runs the digest)
+case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 export PATH
 exec >>"$HOME/Library/Logs/cards-morning.log" 2>&1

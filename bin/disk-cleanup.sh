@@ -11,6 +11,7 @@
 # Run now: launchctl kickstart gui/$(id -u)/com.twoody.diskcleanup   Log: /tmp/disk-cleanup.log
 
 # launchd starts jobs with a bare PATH; docker lives in Homebrew (Apple silicon or Intel).
+case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
 PATH=/opt/homebrew/bin:/usr/local/bin:$PATH
 
 # Free space in GiB to one decimal: a week's clones can free under 1G, which whole GB would hide.

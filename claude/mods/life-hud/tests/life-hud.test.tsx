@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cronGapMin, dueRow, jobRows, launchctlList, localRow, routineRow, runStatus } from '../hooks/register'
+import { cronGapMin, dueRow, failedRow, jobRows, launchctlList, localRow, plistGapMin, routineRow, runStatus } from '../hooks/register'
 import type { Row } from '../types'
 
 const text = (r: Row | null) => (r ? `${r.label}: ${r.items.map(i => i.text).join(' · ')}` : null)
@@ -14,18 +14,32 @@ test('cron gaps: the widest wait between runs, overnight included', () => {
   expect(cronGapMin('garbage')).toBe(1440)
 })
 
-test("due.mjs's section headers become counts; its items are skipped", () => {
+test('plist gaps: StartInterval, StartCalendarInterval dicts on a week, none', () => {
+  const cal = (inner: string) => `<dict>\n\t<key>Label</key>\n\t<string>x</string>\n\t<key>StartCalendarInterval</key>\n\t${inner}\n</dict>`
+  const at = (h: number, m: number, extra = '') => `<dict>${extra}<key>Hour</key><integer>${h}</integer><key>Minute</key><integer>${m}</integer></dict>`
+  expect(plistGapMin('<key>StartInterval</key>\n\t<integer>3600</integer>')).toBe(60)
+  expect(plistGapMin(cal('<dict>\n\t\t<key>Hour</key>\n\t\t<integer>6</integer>\n\t\t<key>Minute</key>\n\t\t<integer>45</integer>\n\t</dict>'))).toBe(1440)
+  expect(plistGapMin(cal(`<array>${at(6, 0)}${at(18, 0)}</array>`))).toBe(720)
+  expect(plistGapMin(cal(`<array>${[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].map(h => at(h, 6)).join('')}</array>`))).toBe(660)
+  expect(plistGapMin(cal(at(10, 0, '<key>Weekday</key><integer>1</integer>')))).toBe(7 * 1440)
+  expect(plistGapMin(cal(at(6, 30, '<key>Weekday</key><integer>7</integer>')))).toBe(7 * 1440) // 7 is Sunday, as 0 is
+  expect(plistGapMin(cal(at(9, 0, '<key>Day</key><integer>1</integer>')))).toBe(31 * 1440)
+  expect(plistGapMin('<key>RunAtLoad</key><true/>')).toBe(undefined)
+})
+
+test("due.mjs's section headers become counts; postponed and the items are skipped; overdue red, due today amber", () => {
   const out = [
     'Due as of Sat 2026-11-28, next 0 days, from 23 STATUS.md files',
     'Overdue (54)',
     '  hjaw1 | Mon 2026-09-28 | Consulting | Outreach: call (per Tanner) (3)',
-    'Due by Sat 2026-11-28 (0)',
+    'Due by Sat 2026-11-28 (13)',
     'Waiting (4)',
     'Postponed (7)',
   ].join('\n')
   const row = dueRow(out)
-  expect(text(row)).toBe('Life: 54 overdue · 0 due today · 4 waiting · 7 postponed')
-  expect(row?.items[0]?.tone).toBe('warning')
+  expect(text(row)).toBe('Life: 54 overdue · 13 due today · 4 waiting')
+  expect(row?.items.map(i => i.tone)).toEqual(['error', 'warning', undefined])
+  expect(dueRow('Overdue (0)\nDue by Sat 2026-11-28 (0)')?.items.map(i => i.tone)).toEqual([undefined, undefined])
   expect(dueRow('')).toBe(null)
 })
 
@@ -43,7 +57,7 @@ test('grep output: the newest record of each routine gives its status', () => {
   expect(runStatus(out)).toEqual({ 'pge-usage-sweep': 'completed', 'job-fit-sweep': undefined })
 })
 
-test('Claude routines: OFF, stale, failed, unknown and fine; a routine moved to launchd is left out', () => {
+test('Claude routines: problems by name, the rest counted; a routine moved to launchd is left out', () => {
   const now = Date.parse('2026-11-29T04:30:00Z') // Sat 2026-11-28 20:30 Pacific
   const ago = (h: number) => new Date(now - h * 3_600_000).toISOString()
   const { row, problems } = routineRow(
@@ -58,31 +72,56 @@ test('Claude routines: OFF, stale, failed, unknown and fine; a routine moved to 
     now,
     new Set(['pge', 'costco']),
   )
-  expect(text(row)).toBe(
-    'Claude Routines: status OFF 2026-11-27 07:50 · fitness stale 11:30 · fit-batch ✘ 16:30 · fit-sweep ? 18:30',
-  )
+  expect(text(row)).toBe('Claude Routines: status off · fitness stale 9h · fit-batch blocked · 1 OK')
   expect(row.items.map(i => i.tone)).toEqual(['warning', 'warning', 'error', undefined])
-  expect(problems.length).toBe(3)
+  expect(problems).toEqual(['status off', 'fitness stale', 'fit-batch blocked']) // no age, so a toast fires once
+  const healthy = routineRow([{ id: 'job-fit-sweep', cronExpression: '0 * * * *', lastRunAt: ago(0.5) }], {}, now)
+  expect(text(healthy.row)).toBe('Claude Routines: all 1 OK')
+  expect(healthy.problems).toEqual([])
 })
 
-test('local routines: not loaded is OFF, a non-zero exit fails, a running job and the log time show', () => {
+test('local routines: off, a failed exit, and a loaded exit-0 job that stopped running reads stale, not OK', () => {
   const now = Date.parse('2026-12-09T05:00:00Z') // Tue 2026-12-08 21:00 Pacific
   const list = launchctlList(
-    ['PID\tStatus\tLabel', '-\t0\tcom.twoody.life-costco', '123\t0\tcom.twoody.diskguard', '-\t1\tcom.twoody.life-debrief', '-\t0\tcom.apple.x'].join('\n'),
+    [
+      'PID\tStatus\tLabel',
+      '-\t0\tcom.twoody.life-costco',
+      '123\t0\tcom.twoody.diskguard',
+      '-\t1\tcom.twoody.life-debrief',
+      '-\t0\tcom.twoody.life-job-fit-batch',
+      '-\t0\tcom.twoody.life-debrief-x',
+      '-\t0\tcom.apple.x',
+    ].join('\n'),
   )
   const { row, problems } = localRow(
     [
-      { label: 'com.twoody.life-costco', lastMs: Date.parse('2026-12-09T02:00:58Z') },
-      { label: 'com.twoody.diskguard' },
-      { label: 'com.twoody.life-debrief' },
-      { label: 'com.twoody.life-pge', lastMs: Date.parse('2026-12-07T18:10:47Z') },
+      { label: 'com.twoody.life-costco', lastMs: Date.parse('2026-12-09T02:00:58Z'), gapMin: 720 },
+      { label: 'com.twoody.diskguard', lastMs: now - 20 * 60_000, gapMin: 60 },
+      { label: 'com.twoody.life-debrief', gapMin: 1440 },
+      { label: 'com.twoody.life-pge', lastMs: Date.parse('2026-12-07T18:10:47Z'), gapMin: 660 },
+      // loaded, last exit 0, hourly 07:22 to 16:22, last ran 2026-12-07 10:22: the ✔ that hid a dead job
+      { label: 'com.twoody.life-job-fit-batch', lastMs: Date.parse('2026-12-07T18:22:00Z'), gapMin: 900 },
+      { label: 'com.twoody.life-debrief-x', gapMin: 1440 },
     ],
     list,
     now,
   )
-  expect(text(row)).toBe('Local Routines: costco ✔ 18:00 · diskguard ▶ · debrief ✘1 · pge OFF 2026-12-07 10:10')
-  expect(row.items.map(i => i.tone)).toEqual([undefined, undefined, 'error', 'warning'])
-  expect(problems).toEqual(['com.twoody.life-debrief ✘1', 'com.twoody.life-pge OFF 2026-12-07 10:10'])
+  expect(text(row)).toBe('Local Routines: debrief exit 1 · pge off · fit-batch stale 35h · debrief-x stale never · 2 OK')
+  expect(row.items.map(i => i.tone)).toEqual(['error', 'warning', 'warning', 'warning', undefined])
+  expect(problems).toEqual(['debrief exit 1', 'pge off', 'fit-batch stale', 'debrief-x stale'])
+  // the floor: a 10-minute job 30 minutes late (a Mac just awake) is not stale yet
+  const woke = localRow([{ label: 'com.twoody.x', lastMs: now - 30 * 60_000, gapMin: 10 }], launchctlList('-\t0\tcom.twoody.x'), now)
+  expect(text(woke.row)).toBe('Local Routines: all 1 OK')
+  // a running job is OK however long since it started: a release run outlasts a 10-minute gap
+  const busy = localRow([{ label: 'com.twoody.x', lastMs: now - 5 * 3_600_000, gapMin: 10 }], launchctlList('77\t0\tcom.twoody.x'), now)
+  expect(text(busy.row)).toBe('Local Routines: all 1 OK')
+})
+
+test('a row whose check broke says so in red, its reason cut to 40 characters', () => {
+  const row = failedRow('Local Routines', new Error('launchctl: Could not find service in domain for user gui: 501'))
+  expect(text(row)).toBe('Local Routines: check failed (launchctl: Could not find service in dom)')
+  expect(row.items[0]?.tone).toBe('error')
+  expect(text(failedRow('Life', 'timeout'))).toBe('Life: check failed (timeout)')
 })
 
 test('job rows: stages bucketed once each, statuses counted, quoted CSV fields kept whole', () => {
@@ -102,7 +141,7 @@ test('job rows: stages bucketed once each, statuses counted, quoted CSV fields k
   ].join('\r\n')
   const posts = ['Status,Company,Note', 'pass,X,"legal, not software"', 'pass,Y,aged out', 'screened,Z,', 'screen,W,', 'duplicate,V,'].join('\n')
   const r = jobRows(apps, posts)
-  expect(text(r.apps)).toBe('Job Applications: 1 interview · 2 applied · 2 rejected · 1 no response')
-  expect(text(r.tracking)).toBe('Job Tracking: 5 tracked · 2 open PRs · 1 conflicts · 1 screened · 2 passed · 2 skipped')
+  expect(text(r.apps)).toBe('Job Applications (total: 6): 1 interview · 2 onus alienum · 2 rejected · 1 no response')
+  expect(text(r.tracking)).toBe('Job Tracking: 5 tracked · 2 open PRs · 1 conflicts · 1 to screen · 1 screened · 2 bad fit · 2 skipped')
   expect(r.tracking.items[2]?.tone).toBe('warning')
 })

@@ -14,6 +14,7 @@
 # If Docker is already wedged: kill -9 the com.docker.backend pid (AppleScript "quit" hangs
 # on Docker's error dialog), then `open -a Docker`.
 
+case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
 FREE_MIN_GB=25
 LOGDIR_MAX_MB=2048
 

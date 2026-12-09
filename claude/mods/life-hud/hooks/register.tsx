@@ -12,15 +12,32 @@ const JOBS = `${LIFE}/Personal/Job Hunts`
 const NODE = '/opt/homebrew/bin/node' // absolute: the desktop app's PATH may lack Homebrew
 const OK = new Set(['completed', 'review_ready'])
 const RECORDS = 80 // newest session records read per refresh
-const ORDER: Section[] = ['claude', 'local', 'life', 'apps', 'tracking']
+// ponytail: calibration knob; a Mac waking from sleep runs its missed launchd jobs within minutes, not at once.
+const STALE_FLOOR_MIN = 60
+const ORDER: Section[] = ['life', 'apps', 'tracking', 'claude', 'local']
+const LABEL: Record<Section, string> = {
+  life: 'Life', apps: 'Job Applications', tracking: 'Job Tracking', claude: 'Claude Routines', local: 'Local Routines',
+}
 
 const rows = atom({ plugin: 'life-hud', key: 'rows' } as const, {})
 
 export type Task = { id: string; enabled?: boolean; cronExpression?: string; lastRunAt?: string }
+export type Job = { label: string; lastMs?: number; gapMin?: number }
 
 // A Desktop routine id or launchd label, short: `pge-usage-sweep` and `com.twoody.life-pge` are both `pge`.
 export const short = (id: string) =>
   id.replace(/^com\.twoody\./, '').replace(/^life-/, '').replace(/-usage-sweep$/, '').replace(/^job-fit-/, 'fit-')
+
+// The widest wait between run times (minutes) on a clock of `period` minutes, wrapping around.
+const widestGap = (times: number[], period: number) => {
+  const t = [...new Set(times)].sort((x, y) => x - y)
+  const first = t[0]
+  const last = t[t.length - 1]
+  if (first === undefined || last === undefined) return period
+  let gap = first + period - last
+  for (let i = 1; i < t.length; i++) gap = Math.max(gap, (t[i] ?? 0) - (t[i - 1] ?? 0))
+  return gap
+}
 
 // The widest gap between a cron's runs, in minutes, from its minute and hour fields.
 // ponytail: day-of-month, month and weekday are ignored; a weekday-only cron reads stale on its days off.
@@ -36,49 +53,64 @@ export function cronGapMin(cron: string): number {
       for (let v = a; v <= b && step > 0; v += step) out.push(v)
       return out
     })
-  const times = [...new Set(field(h, 23).flatMap(hr => field(m, 59).map(mn => hr * 60 + mn)))].sort((x, y) => x - y)
-  const first = times[0]
-  const last = times[times.length - 1]
-  if (first === undefined || last === undefined || times.some(Number.isNaN)) return 1440
-  let gap = first + 1440 - last
-  for (let i = 1; i < times.length; i++) gap = Math.max(gap, (times[i] ?? 0) - (times[i - 1] ?? 0))
-  return gap
+  const times = field(h, 23).flatMap(hr => field(m, 59).map(mn => hr * 60 + mn))
+  return times.length === 0 || times.some(Number.isNaN) ? 1440 : widestGap(times, 1440)
 }
 
-const pacific = (ms: number) => {
-  const p = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    }).formatToParts(ms).map(x => [x.type, x.value]),
-  )
-  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` }
+// A launchd job's widest gap in minutes: StartInterval, else StartCalendarInterval's dicts on a week's clock, a missing
+// key meaning every value as launchd reads it. Neither: undefined, so no stale check.
+// ponytail: a Day or Month key reads as monthly (31 days).
+export function plistGapMin(xml: string): number | undefined {
+  const every = /<key>StartInterval<\/key>\s*<integer>(\d+)<\/integer>/.exec(xml)?.[1]
+  if (every) return Number(every) / 60
+  const block = /<key>StartCalendarInterval<\/key>\s*(<array>[\s\S]*?<\/array>|<dict>[\s\S]*?<\/dict>)/.exec(xml)?.[1]
+  if (!block) return undefined
+  const all = (v: number | undefined, n: number) => (v === undefined ? [...Array(n).keys()] : [v % n])
+  const times: number[] = []
+  for (const [, body = ''] of block.matchAll(/<dict>([\s\S]*?)<\/dict>/g)) {
+    const k: Record<string, number> = Object.fromEntries(
+      [...body.matchAll(/<key>(\w+)<\/key>\s*<integer>(\d+)<\/integer>/g)].map(m => [m[1], Number(m[2])]),
+    )
+    if (k.Day !== undefined || k.Month !== undefined) return 31 * 1440
+    for (const d of all(k.Weekday, 7)) for (const h of all(k.Hour, 24)) for (const m of all(k.Minute, 60)) times.push(d * 1440 + h * 60 + m)
+  }
+  return times.length > 0 ? widestGap(times, 7 * 1440) : undefined
 }
 
-// `19:30` today, else `2026-11-27 07:50`.
-const stamp = (ms: number, now: number) => {
-  const at = pacific(ms)
-  return at.day === pacific(now).day ? at.time : `${at.day} ${at.time}`
+// `40m`, `9h`, `2d`.
+const age = (ms: number) => {
+  const m = Math.round(ms / 60_000)
+  return m < 60 ? `${m}m` : m < 2880 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
 }
 
-// Desktop routines, plus the problems to toast: off, stale, or a last run that didn't complete.
+// One routine: `problem` set names what is wrong; `age` adds how long ago it last ran.
+type Check = { name: string; problem?: string; age?: string; tone?: Item['tone'] }
+
+// Problems by name, the rest as one count: `pge stale 2d · debrief exit 1 · 9 OK`, or `all 11 OK`.
+// The toasts carry no age, so one problem toasts once a session however often it is read.
+function summarize(section: 'claude' | 'local', checks: Check[]) {
+  const bad = checks.filter(c => c.problem)
+  const ok = checks.length - bad.length
+  const items: Item[] = bad.map(c => ({ text: [c.name, c.problem, c.age].filter(Boolean).join(' '), tone: c.tone }))
+  if (bad.length === 0) items.push({ text: `all ${ok} OK` })
+  else if (ok > 0) items.push({ text: `${ok} OK` })
+  return { row: { label: LABEL[section], items }, problems: bad.map(c => `${c.name} ${c.problem}`) }
+}
+
+// Desktop routines: off, never ran, stale, or a newest run that didn't complete.
 // A disabled one whose short name a launchd job has (`moved`) ran there instead, so it is left out.
 export function routineRow(tasks: Task[], status: Record<string, string | undefined>, now: number, moved = new Set<string>()) {
-  const problems: string[] = []
-  const items = tasks.filter(t => t.enabled !== false || !moved.has(short(t.id))).map((t): Item => {
+  const checks = tasks.filter(t => t.enabled !== false || !moved.has(short(t.id))).map((t): Check => {
+    const name = short(t.id)
     const last = t.lastRunAt ? Date.parse(t.lastRunAt) : NaN
-    const when = Number.isNaN(last) ? 'never' : stamp(last, now)
     const s = status[t.id]
-    const mark =
-      t.enabled === false ? 'OFF'
-      : Number.isNaN(last) || now - last > 2 * cronGapMin(t.cronExpression ?? '') * 60_000 ? 'stale'
-      : s === undefined ? '?'
-      : OK.has(s) ? '✔' : '✘'
-    if (mark === 'OFF' || mark === 'stale' || mark === '✘') problems.push(`${t.id} ${mark === '✘' ? s : mark} (${when})`)
-    const tone = mark === '✘' ? 'error' : mark === 'OFF' || mark === 'stale' ? 'warning' : undefined
-    return { text: `${short(t.id)} ${mark} ${when}`, tone }
+    if (t.enabled === false) return { name, problem: 'off', tone: 'warning' }
+    if (Number.isNaN(last)) return { name, problem: 'never ran', tone: 'warning' }
+    if (now - last > 2 * cronGapMin(t.cronExpression ?? '') * 60_000) return { name, problem: 'stale', age: age(now - last), tone: 'warning' }
+    if (s !== undefined && !OK.has(s)) return { name, problem: s, tone: 'error' }
+    return { name } // ponytail: a run missing from the newest records counts OK; it ran on time, its status unread
   })
-  return { row: { label: 'Claude Routines', items }, problems }
+  return summarize('claude', checks)
 }
 
 // `launchctl list` (`PID<tab>Status<tab>Label`) by label; a job missing from it isn't loaded.
@@ -91,30 +123,35 @@ export function launchctlList(out: string): Record<string, { pid: string; exit: 
   )
 }
 
-// launchd jobs: OFF (not loaded), ▶ (running), ✘<exit code>, ✔; with the time its log last changed.
-// ponytail: no stale mark (a calendar schedule isn't parsed); OFF is how these have failed so far.
-export function localRow(jobs: { label: string; lastMs?: number }[], loaded: ReturnType<typeof launchctlList>, now: number) {
-  const problems: string[] = []
-  const items = jobs.map((j): Item => {
+// launchd jobs: off (not loaded), exit <code>, or stale: no run (its `.ran` marker, else its log) within twice its
+// schedule's gap. A running job is OK (a long run outlasts a short gap); so is one that exited 0 on time.
+export function localRow(jobs: Job[], loaded: ReturnType<typeof launchctlList>, now: number) {
+  const checks = jobs.map((j): Check => {
+    const name = short(j.label)
     const l = loaded[j.label]
-    const mark = !l ? 'OFF' : l.pid !== '-' ? '▶' : l.exit === '0' ? '✔' : `✘${l.exit}`
-    const when = j.lastMs ? ` ${stamp(j.lastMs, now)}` : ''
-    if (mark === 'OFF' || mark.startsWith('✘')) problems.push(`${j.label} ${mark}${when}`)
-    const tone = mark === 'OFF' ? 'warning' : mark.startsWith('✘') ? 'error' : undefined
-    return { text: `${short(j.label)} ${mark}${when}`, tone }
+    if (!l) return { name, problem: 'off', tone: 'warning' }
+    if (l.pid !== '-') return { name }
+    if (l.exit !== '0') return { name, problem: `exit ${l.exit}`, tone: 'error' }
+    if (j.gapMin !== undefined && (!j.lastMs || now - j.lastMs > Math.max(2 * j.gapMin, STALE_FLOOR_MIN) * 60_000)) {
+      return { name, problem: 'stale', age: j.lastMs ? age(now - j.lastMs) : 'never', tone: 'warning' }
+    }
+    return { name }
   })
-  return { row: { label: 'Local Routines', items }, problems }
+  return summarize('local', checks)
 }
 
-// `Life: 54 overdue · 0 due today · 4 waiting` from due.mjs's section headers (its items are indented).
+// `Life: 25 overdue · 13 due today · 6 waiting` from due.mjs's section headers (its items are indented).
+// Postponed is left out: on hold on purpose.
 export function dueRow(stdout: string): Row | null {
   const items = stdout.split('\n').flatMap((line): Item[] => {
     const m = /^(\S.*) \((\d+)\)$/.exec(line)
     if (!m?.[1] || !m[2]) return []
     const name = m[1].startsWith('Due by') ? 'due today' : m[1].toLowerCase()
-    return [{ text: `${m[2]} ${name}`, tone: name === 'overdue' && m[2] !== '0' ? 'warning' : undefined }]
+    if (name === 'postponed') return []
+    const tone = m[2] === '0' ? undefined : name === 'overdue' ? 'error' : name === 'due today' ? 'warning' : undefined
+    return [{ text: `${m[2]} ${name}`, tone }]
   })
-  return items.length > 0 ? { label: 'Life', items } : null
+  return items.length > 0 ? { label: LABEL.life, items } : null
 }
 
 // RFC 4180: quoted fields may hold commas, doubled quotes and newlines.
@@ -145,6 +182,7 @@ const records = (text: string) => {
 
 // The Job Applications and Job Tracking rows from applications.csv (the tracker) and postings.csv.
 // Stages are read as job-fit-sweep/funnel.mjs reads them, but each application counts once: rejected wins.
+// `onus alienum` (someone else's burden, per Tanner): applied, the next move the employer's.
 export function jobRows(apps: string, posts: string): { apps: Row; tracking: Row } {
   const a = records(apps)
   const p = records(posts)
@@ -157,23 +195,24 @@ export function jobRows(apps: string, posts: string): { apps: Row; tracking: Row
   const conflicts = count(a, r => r.Status === 'conflict')
   return {
     apps: {
-      label: 'Job Applications',
+      label: `${LABEL.apps} (total: ${applied.length})`,
       items: [
         { text: `${interview} interview`, tone: interview > 0 ? 'success' : undefined },
-        { text: `${waiting} applied` },
+        { text: `${waiting} onus alienum` },
         { text: `${rejected} rejected` },
         { text: `${silent} no response` },
       ],
     },
     tracking: {
-      label: 'Job Tracking',
+      label: LABEL.tracking,
       items: [
         { text: `${p.length} tracked` },
         // ponytail: an open job fit PR is a todo or conflict tracker row, so no gh call; gh if they drift
         { text: `${count(a, r => r.Status === 'todo') + conflicts} open PRs` },
         { text: `${conflicts} conflicts`, tone: conflicts > 0 ? 'warning' : undefined },
+        { text: `${count(p, r => r.Status === 'screen')} to screen` },
         { text: `${count(p, r => r.Status === 'screened')} screened` },
-        { text: `${count(p, r => r.Status === 'pass')} passed` },
+        { text: `${count(p, r => r.Status === 'pass')} bad fit` },
         { text: `${count(a, r => r.Status?.startsWith('skip') ?? false)} skipped` },
       ],
     },
@@ -201,6 +240,13 @@ export function runStatus(grepOut: string): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(newest).map(([id, r]) => [id, r.status]))
 }
 
+// A row whose own check broke: `Local Routines: check failed (launchctl: ...)`, in red, so a broken HUD
+// never reads as a quiet one.
+export const failedRow = (label: string, err: unknown): Row => ({
+  label,
+  items: [{ text: `check failed (${(err instanceof Error ? err.message : String(err)).slice(0, 40)})`, tone: 'error' }],
+})
+
 const toasted = new Set<string>()
 
 const setRow = ($: EngineInterface, key: Section, row: Row | null) =>
@@ -211,34 +257,48 @@ const setRow = ($: EngineInterface, key: Section, row: Row | null) =>
     return next
   })
 
-// Each com.twoody launchd job and when its log last changed: the plist's StandardOut/ErrorPath, or
-// ~/Library/Logs/<name>.log, which the mac-config scripts write themselves. An empty log says nothing.
-// ponytail: jobs sharing a log (costco, costco-betsy) show the same time; read the log's last line if that misleads.
-async function launchdJobs($: EngineInterface) {
-  const plists = (await $.fs.list(AGENTS).catch(() => [])).filter(f => /^com\.twoody\..+\.plist$/.test(f.name))
+const toastNew = ($: EngineInterface, section: 'claude' | 'local', problems: string[]) => {
+  const fresh = problems.filter(p => !toasted.has(`${section} ${p}`))
+  fresh.forEach(p => toasted.add(`${section} ${p}`))
+  if (fresh.length > 0) $.ui.toast(`${LABEL[section]}: ${fresh.join('; ')}`, { timeoutMs: 8000 })
+}
+
+// The child's stdout; a non-zero exit throws its first stderr line.
+async function run($: EngineInterface, argv: string[], opts: { cwd?: string; timeoutMs: number }) {
+  const r = await $.process.run(argv, opts)
+  if (r.exitCode !== 0) throw new Error(r.stderr.trim().split('\n')[0] || `${argv[0]} exited ${r.exitCode}`)
+  return r.stdout
+}
+
+// Each com.twoody launchd job, its schedule's gap, and when it last ran: the `<label>.ran` marker its script touches
+// each run (empty on purpose), else when a log last changed: the plist's StandardOut/ErrorPath, or
+// ~/Library/Logs/<name>.log. ponytail: the log fallback reads "last work", not "last run"; drop it once every script
+// has the marker line.
+async function launchdJobs($: EngineInterface): Promise<Job[]> {
+  const plists = (await $.fs.list(AGENTS)).filter(f => /^com\.twoody\..+\.plist$/.test(f.name))
   return Promise.all(
     plists.map(async f => {
       const label = f.name.replace(/\.plist$/, '')
       const xml = await $.fs.read(`${AGENTS}/${f.name}`).catch(() => '')
-      const paths = [...xml.matchAll(/<key>Standard(?:Out|Error)Path<\/key>\s*<string>([^<]+)<\/string>/g)].map(m => m[1] ?? '')
-      paths.push(`${LOGS}/${label.replace(/^com\.twoody\./, '')}.log`)
-      const stats = await Promise.all(paths.map(p => $.fs.stat(p).catch(() => undefined)))
-      const lastMs = Math.max(0, ...stats.flatMap(s => (s && s.size > 0 ? [s.mtimeMs] : [])))
-      return { label, lastMs: lastMs || undefined }
+      const logs = [...xml.matchAll(/<key>Standard(?:Out|Error)Path<\/key>\s*<string>([^<]+)<\/string>/g)].map(m => m[1] ?? '')
+      logs.push(`${LOGS}/${label.replace(/^com\.twoody\./, '')}.log`)
+      const marker = await $.fs.stat(`${LOGS}/${label}.ran`).catch(() => undefined)
+      const stats = await Promise.all(logs.map(p => $.fs.stat(p).catch(() => undefined)))
+      const lastMs = Math.max(marker?.mtimeMs ?? 0, ...stats.flatMap(s => (s && s.size > 0 ? [s.mtimeMs] : [])))
+      return { label, lastMs: lastMs || undefined, gapMin: plistGapMin(xml) }
     }),
   )
 }
 
-async function refreshRoutines($: EngineInterface) {
-  const now = await $.clock.now()
-  const problems: string[] = []
+async function refreshLocal($: EngineInterface) {
   const jobs = await launchdJobs($)
-  if (jobs.length > 0) {
-    const { stdout } = await $.process.run(['/bin/launchctl', 'list'], { timeoutMs: 10_000 })
-    const local = localRow(jobs, launchctlList(stdout), now)
-    await setRow($, 'local', local.row)
-    problems.push(...local.problems)
-  }
+  if (jobs.length === 0) return setRow($, 'local', null)
+  const local = localRow(jobs, launchctlList(await run($, ['/bin/launchctl', 'list'], { timeoutMs: 10_000 })), await $.clock.now())
+  await setRow($, 'local', local.row)
+  toastNew($, 'local', local.problems)
+}
+
+async function refreshClaude($: EngineInterface) {
   const tasks: Task[] = []
   let grepOut = ''
   for (const account of await $.fs.list(SESSIONS).catch(() => [])) {
@@ -247,7 +307,7 @@ async function refreshRoutines($: EngineInterface) {
       const dir = `${SESSIONS}/${account.name}/${org.name}`
       if (org.kind !== 'dir' || !(await $.fs.exists(`${dir}/scheduled-tasks.json`))) continue
       tasks.push(...((JSON.parse(await $.fs.read(`${dir}/scheduled-tasks.json`)).scheduledTasks ?? []) as Task[]))
-      // ponytail: grep the newest records (~280 KB each) instead of parsing them; a routine with no run among them shows '?'
+      // ponytail: grep the newest records (~280 KB each) instead of parsing them; a grep error leaves statuses unread
       const files = (await $.fs.list(dir))
         .filter(f => /^local_.*\.json$/.test(f.name))
         .sort((a, b) => b.mtimeMs - a.mtimeMs)
@@ -258,19 +318,17 @@ async function refreshRoutines($: EngineInterface) {
       grepOut += (await $.process.run(['/usr/bin/grep', '-H', '-o', '-E', pattern, ...files], { timeoutMs: 15_000 })).stdout
     }
   }
-  if (tasks.length > 0) {
-    const claude = routineRow(tasks, runStatus(grepOut), now, new Set(jobs.map(j => short(j.label))))
-    await setRow($, 'claude', claude.row)
-    problems.push(...claude.problems)
-  }
-  const fresh = problems.filter(p => !toasted.has(p))
-  fresh.forEach(p => toasted.add(p))
-  if (fresh.length > 0) $.ui.toast(`Routines: ${fresh.join('; ')}`, { timeoutMs: 8000 })
+  if (tasks.length === 0) return setRow($, 'claude', null)
+  const moved = new Set((await $.fs.list(AGENTS).catch(() => [])).map(f => short(f.name.replace(/\.plist$/, ''))))
+  const claude = routineRow(tasks, runStatus(grepOut), await $.clock.now(), moved)
+  await setRow($, 'claude', claude.row)
+  toastNew($, 'claude', claude.problems)
 }
 
 async function refreshDue($: EngineInterface) {
-  const { stdout } = await $.process.run([NODE, 'Status Report/due.mjs', '0'], { cwd: LIFE, timeoutMs: 20_000 })
-  await setRow($, 'life', dueRow(stdout))
+  const row = dueRow(await run($, [NODE, 'Status Report/due.mjs', '0'], { cwd: LIFE, timeoutMs: 20_000 }))
+  if (!row) throw new Error('due.mjs printed no counts')
+  await setRow($, 'life', row)
 }
 
 async function refreshJobs($: EngineInterface) {
@@ -279,28 +337,40 @@ async function refreshJobs($: EngineInterface) {
   await setRow($, 'tracking', r.tracking)
 }
 
+// Runs one refresh; if it throws, its row says so in red. A broken jobs read shows one red row, not two.
+const guard = ($: EngineInterface, key: Section, work: Promise<unknown>) =>
+  void work.catch(async err => {
+    await setRow($, key, failedRow(LABEL[key], err)).catch(() => undefined)
+    if (key === 'apps') await setRow($, 'tracking', null).catch(() => undefined)
+  })
+
 export const register: Register = on => {
   let warned = 0 // the highest context threshold toasted, in k
+  let lifeNow: (() => void) | undefined // set in a session under ~/Life
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     if (!e.isInteractive) return started
-    const routinesNow = () => void refreshRoutines($).catch(() => undefined)
+    const routinesNow = () => {
+      guard($, 'local', refreshLocal($))
+      guard($, 'claude', refreshClaude($))
+    }
     routinesNow()
     $.clock.every(10 * 60_000, routinesNow)
     if (e.cwd === LIFE || e.cwd.startsWith(`${LIFE}/`)) {
-      const lifeNow = () => {
-        void refreshDue($).catch(() => undefined)
-        void refreshJobs($).catch(() => undefined)
+      lifeNow = () => {
+        guard($, 'life', refreshDue($))
+        guard($, 'apps', refreshJobs($))
       }
       lifeNow()
-      $.clock.every(60 * 60_000, lifeNow)
+      $.clock.every(60 * 60_000, lifeNow) // for an idle session; each turn refreshes too
     }
     return started
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    lifeNow?.() // due.mjs takes ~0.2 s, so a to-do finished this turn leaves the count now
     const tokens = (await $.session.usage()).context.tokens
     if (tokens === undefined) return done
     const k = Math.round(tokens / 1000)
