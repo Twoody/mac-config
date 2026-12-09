@@ -124,18 +124,18 @@ export function launchctlList(out: string): Record<string, { pid: string; exit: 
 }
 
 // launchd jobs: off (not loaded), exit <code>, or stale: no run (its `.ran` marker, else its log) within twice its
-// schedule's gap. A running job is OK (a long run outlasts a short gap); so is one that exited 0 on time.
+// schedule's gap. A job still running past that reads `running <age>`: hung, and launchd starts no new run meanwhile
+// (tymbr-release-trigger sat 4 hours in `git ls-remote` on 2026-12-09; its real runs take minutes).
 export function localRow(jobs: Job[], loaded: ReturnType<typeof launchctlList>, now: number) {
   const checks = jobs.map((j): Check => {
     const name = short(j.label)
     const l = loaded[j.label]
     if (!l) return { name, problem: 'off', tone: 'warning' }
-    if (l.pid !== '-') return { name }
+    const late = j.gapMin !== undefined && (!j.lastMs || now - j.lastMs > Math.max(2 * j.gapMin, STALE_FLOOR_MIN) * 60_000)
+    const ago = j.lastMs ? age(now - j.lastMs) : undefined
+    if (l.pid !== '-') return late ? { name, problem: 'running', age: ago, tone: 'warning' } : { name }
     if (l.exit !== '0') return { name, problem: `exit ${l.exit}`, tone: 'error' }
-    if (j.gapMin !== undefined && (!j.lastMs || now - j.lastMs > Math.max(2 * j.gapMin, STALE_FLOOR_MIN) * 60_000)) {
-      return { name, problem: 'stale', age: j.lastMs ? age(now - j.lastMs) : 'never', tone: 'warning' }
-    }
-    return { name }
+    return late ? { name, problem: 'stale', age: ago ?? 'never', tone: 'warning' } : { name }
   })
   return summarize('local', checks)
 }
