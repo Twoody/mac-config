@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cronGapMin, dueRow, failedRow, jobRows, launchctlList, localRow, plistGapMin, routineRow, runStatus } from '../hooks/register'
+import { cronGapMin, dueRow, failedRow, jobRows, launchctlList, localRow, plistGapMin, routineRow, runStatus, sourceRow } from '../hooks/register'
 import type { Row } from '../types'
 
 const text = (r: Row | null) => (r ? `${r.label}: ${r.items.map(i => i.text).join(' · ')}` : null)
@@ -147,4 +147,25 @@ test('job rows: stages bucketed once each, statuses counted, quoted CSV fields k
   expect(text(r.apps)).toBe('Job Applications (total: 6): 1 interview · 2 onus alienum · 2 rejected · 1 no response')
   expect(text(r.tracking)).toBe('Job Tracking: 5 tracked · 2 open PRs · 1 conflicts · 1 to screen · 1 screened · 2 bad fit · 2 skipped')
   expect(r.tracking.items[2]?.tone).toBe('warning')
+})
+
+test('job sources: a list source failing two runs reads failing; a source with no new row past its days reads quiet', () => {
+  const now = Date.parse('2026-12-14T05:00:00Z') // Sun 2026-12-13 21:00 Pacific
+  const health = {
+    meetup: { ok: '2026-12-13T19:00:00Z', fails: 0 },
+    eventbrite: { ok: '2026-12-13T19:00:00Z', fails: 1, error: 'HTTP 404' }, // one bad run: not yet
+    oen: { ok: '2026-12-10T19:00:00Z', fails: 2, error: 'The operation was aborted due to timeout' },
+    worksource: { fails: 3, error: 'no events read' },
+    'WorkSource Clackamas': { ok: '2026-12-08T19:00:00Z' }, // --add's stamp, all repeats
+  }
+  const posts = ['Status,Found,Company,Source', 'new,2026-12-13,A,LinkedIn', 'new,2026-12-09,"B, Inc.",David Careers',
+    'new,2026-12-12,C,Koch Davis', 'new,2026-12-11,D,QualityInfo', 'new,2026-11-19,E,OED Job Seeker News'].join('\n')
+  const events = ['Status,Source,Found', 'new,OED Job Seeker News,2026-12-08', 'new,WorkSource Clackamas,2026-12-01'].join('\n')
+  const { row, problems } = sourceRow(health, [posts, events], now)
+  expect(text(row)).toBe('Job Sources: oen failing 3d (The operation was aborted due) · worksource failing never (no events read) · David Careers quiet 4d · 7 OK')
+  expect(row.items.map(i => i.tone)).toEqual(['error', 'error', 'warning', undefined])
+  expect(problems).toEqual(['oen failing', 'worksource failing', 'David Careers quiet'])
+  expect(text(sourceRow({}, ['Status,Source,Found'], now).row)).toBe(
+    'Job Sources: LinkedIn quiet never · David Careers quiet never · Koch Davis quiet never · QualityInfo quiet never · OED Job Seeker News quiet never · WorkSource Clackamas quiet never',
+  )
 })

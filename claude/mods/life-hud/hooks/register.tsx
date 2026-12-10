@@ -9,14 +9,16 @@ const AGENTS = '/Users/tanner/Library/LaunchAgents'
 const LOGS = '/Users/tanner/Library/Logs'
 const LIFE = '/Users/tanner/Life'
 const JOBS = `${LIFE}/Personal/Job Hunts`
+const HEALTH = '/Users/tanner/Library/Caches/job-fit-sweep-events/health.json' // job-fit-sweep-events' events.mjs writes it
 const NODE = '/opt/homebrew/bin/node' // absolute: the desktop app's PATH may lack Homebrew
 const OK = new Set(['completed', 'review_ready'])
 const RECORDS = 80 // newest session records read per refresh
 // ponytail: calibration knob; a Mac waking from sleep runs its missed launchd jobs within minutes, not at once.
 const STALE_FLOOR_MIN = 60
-const ORDER: Section[] = ['life', 'apps', 'tracking', 'claude', 'local']
+const ORDER: Section[] = ['life', 'apps', 'tracking', 'sources', 'claude', 'local']
 const LABEL: Record<Section, string> = {
-  life: 'Life', apps: 'Job Applications', tracking: 'Job Tracking', claude: 'Claude Routines', local: 'Local Routines',
+  life: 'Life', apps: 'Job Applications', tracking: 'Job Tracking', sources: 'Job Sources', claude: 'Claude Routines',
+  local: 'Local Routines',
 }
 
 const rows = atom({ plugin: 'life-hud', key: 'rows' } as const, {})
@@ -83,12 +85,13 @@ const age = (ms: number) => {
   return m < 60 ? `${m}m` : m < 2880 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
 }
 
-// One routine: `problem` set names what is wrong; `age` adds how long ago it last ran.
+// One routine or source: `problem` set names what is wrong; `age` adds how long ago it last ran.
+type Watched = 'claude' | 'local' | 'sources'
 type Check = { name: string; problem?: string; age?: string; tone?: Item['tone'] }
 
 // Problems by name, the rest as one count: `pge stale 2d · debrief exit 1 · 9 OK`, or `all 11 OK`.
 // The toasts carry no age, so one problem toasts once a session however often it is read.
-function summarize(section: 'claude' | 'local', checks: Check[]) {
+function summarize(section: Watched, checks: Check[]) {
   const bad = checks.filter(c => c.problem)
   const ok = checks.length - bad.length
   const items: Item[] = bad.map(c => ({ text: [c.name, c.problem, c.age].filter(Boolean).join(' '), tone: c.tone }))
@@ -138,6 +141,41 @@ export function localRow(jobs: Job[], loaded: ReturnType<typeof launchctlList>, 
     return late ? { name, problem: 'stale', age: ago ?? 'never', tone: 'warning' } : { name }
   })
   return summarize('local', checks)
+}
+
+// ponytail: calibration knob, the days a source read by a model run may go with no new row before it reads quiet:
+// LinkedIn, David Careers and Koch Davis alerts and QualityInfo gave rows nearly every day from 2026-11-18; Job Seeker
+// News comes twice a month; WorkSource Clackamas is read weekly in Chrome.
+const QUIET: Record<string, number> = {
+  LinkedIn: 3, 'David Careers': 3, 'Koch Davis': 3, QualityInfo: 3, 'OED Job Seeker News': 21, 'WorkSource Clackamas': 10,
+}
+
+// health.json: a list source of events.mjs counts `fails` (runs in a row since its last good read); one --add stamps
+// has `ok` only.
+export type Health = Record<string, { ok?: string; fails?: number; error?: string }>
+
+// Job Sources: a list source failing two runs in a row (`oen failing 3d (HTTP 500)`, since its last good read), and a
+// QUIET source with no row Found (postings.csv, events.csv) or --add stamp within its days (`LinkedIn quiet 4d`). A
+// source the gate didn't read (weekly usage paused it) neither fails nor passes, so a pause isn't five breakages.
+export function sourceRow(health: Health, csvs: string[], now: number) {
+  const newest: Record<string, number> = {}
+  const seen = (s: string, ms: number) => {
+    if (ms > (newest[s] ?? 0)) newest[s] = ms
+  }
+  for (const text of csvs) for (const r of records(text)) if (r.Source && r.Found) seen(r.Source, Date.parse(`${r.Found}T23:59:59-08:00`))
+  for (const [s, h] of Object.entries(health)) if (h.ok) seen(s, Date.parse(h.ok))
+  const listed = Object.entries(health).flatMap(([name, h]): Check[] => {
+    if (h.fails === undefined) return []
+    if (h.fails < 2) return [{ name }]
+    const since = h.ok ? age(now - Date.parse(h.ok)) : 'never'
+    return [{ name, problem: 'failing', age: `${since} (${(h.error ?? '').slice(0, 30).trim()})`, tone: 'error' }]
+  })
+  const quiet = Object.entries(QUIET).map(([name, days]): Check => {
+    const last = newest[name]
+    if (last && now - last <= days * 86_400_000) return { name }
+    return { name, problem: 'quiet', age: last ? age(now - last) : 'never', tone: 'warning' }
+  })
+  return summarize('sources', [...listed, ...quiet])
 }
 
 // `Life: 25 overdue · 13 due today · 6 waiting` from due.mjs's section headers (its items are indented).
@@ -257,7 +295,7 @@ const setRow = ($: EngineInterface, key: Section, row: Row | null) =>
     return next
   })
 
-const toastNew = ($: EngineInterface, section: 'claude' | 'local', problems: string[]) => {
+const toastNew = ($: EngineInterface, section: Watched, problems: string[]) => {
   const fresh = problems.filter(p => !toasted.has(`${section} ${p}`))
   fresh.forEach(p => toasted.add(`${section} ${p}`))
   if (fresh.length > 0) $.ui.toast(`${LABEL[section]}: ${fresh.join('; ')}`, { timeoutMs: 8000 })
@@ -331,6 +369,14 @@ async function refreshDue($: EngineInterface) {
   await setRow($, 'life', row)
 }
 
+async function refreshSources($: EngineInterface) {
+  const health = JSON.parse(await $.fs.read(HEALTH).catch(() => '{}')) as Health
+  const csvs = await Promise.all(['postings.csv', 'events.csv'].map(f => $.fs.read(`${JOBS}/${f}`)))
+  const r = sourceRow(health, csvs, await $.clock.now())
+  await setRow($, 'sources', r.row)
+  toastNew($, 'sources', r.problems)
+}
+
 async function refreshJobs($: EngineInterface) {
   const r = jobRows(await $.fs.read(`${JOBS}/applications.csv`), await $.fs.read(`${JOBS}/postings.csv`))
   await setRow($, 'apps', r.apps)
@@ -361,6 +407,7 @@ export const register: Register = on => {
       lifeNow = () => {
         guard($, 'life', refreshDue($))
         guard($, 'apps', refreshJobs($))
+        guard($, 'sources', refreshSources($))
       }
       lifeNow()
       $.clock.every(60 * 60_000, lifeNow) // for an idle session; each turn refreshes too
