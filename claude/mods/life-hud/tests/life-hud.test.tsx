@@ -163,7 +163,7 @@ test('job sources: a list source failing two runs reads failing; a source with n
   const events = ['Status,Source,Found', 'new,OED Job Seeker News,2026-12-08', 'new,WorkSource Clackamas,2026-12-01'].join('\n')
   const { row, problems } = sourceRow(health, [posts, events], now)
   expect(text(row)).toBe('Job Sources: oen failing 3d (The operation was aborted due) · worksource failing never (no events read) · David Careers quiet 4d · 7 OK')
-  expect(row.items.map(i => i.tone)).toEqual(['error', 'error', 'warning', undefined])
+  expect(row.items.map(i => i.tone)).toEqual(['error', 'warning', 'warning', undefined]) // an empty page reads amber
   expect(problems).toEqual(['oen failing', 'worksource failing', 'David Careers quiet'])
   expect(text(sourceRow({}, ['Status,Source,Found'], now).row)).toBe(
     'Job Sources: LinkedIn quiet never · David Careers quiet never · Koch Davis quiet never · QualityInfo quiet never · OED Job Seeker News quiet never · WorkSource Clackamas quiet never',

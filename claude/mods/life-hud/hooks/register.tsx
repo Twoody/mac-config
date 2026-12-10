@@ -168,7 +168,9 @@ export function sourceRow(health: Health, csvs: string[], now: number) {
     if (h.fails === undefined) return []
     if (h.fails < 2) return [{ name }]
     const since = h.ok ? age(now - Date.parse(h.ok)) : 'never'
-    return [{ name, problem: 'failing', age: `${since} (${(h.error ?? '').slice(0, 30).trim()})`, tone: 'error' }]
+    // ponytail: a page that lists nothing reads amber, since WorkSource's page can empty out (1 event on 2026-12-09)
+    const tone = h.error === 'no events read' ? 'warning' : 'error'
+    return [{ name, problem: 'failing', age: `${since} (${(h.error ?? '').slice(0, 30).trim()})`, tone }]
   })
   const quiet = Object.entries(QUIET).map(([name, days]): Check => {
     const last = newest[name]
