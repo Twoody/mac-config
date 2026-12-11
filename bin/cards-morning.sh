@@ -69,13 +69,17 @@ headline>", plain text, at most about 30 lines, plain bullets and no tables:
 - Search (GSC): 7 vs prior 7 clicks and impressions; top 3 queries
 - Prod (box report): new users, sign-ins, cards added, decks, contact submissions, scraper and backup status
 - CI: failed or cancelled runs in the last 24 h, or "all green"
-- Watch: one or two lines on what changed meaningfully, or "Nothing unusual."
+- Watch: one or two lines on what changed meaningfully, or "Nothing unusual." Only restate moves shown in the
+  bullets above, with their numbers; never explain one source's change with another source's.
 $weekly
 
 After the send succeeds, add the INBOX label to the message you sent (label_message, labelIds ["INBOX"]): mail
 sent to yourself lands only in Sent otherwise. Then archive the box report thread (unlabel_thread, label INBOX), if
 there was one.
-Your final reply is saved as the local copy: the exact email body, then a last line "SENT <message id>" only if
+The email body ends at the Watch line (or the Weekly lines). Before send_message, reread the draft: it holds no
+placeholder or SENT line, and every Watch claim matches a number above it. Write the SENT line only after
+send_message returns, and only in your final reply.
+Your final reply is saved as the local copy: the exact email body, any notes, then a last line "SENT <message id>" only if
 send_message returned success, otherwise a last line "NOT SENT: <reason>".
 EOF
 claude -p --model sonnet --permission-mode auto --disallowedTools "Write Edit NotebookEdit" --allowedTools \
@@ -83,5 +87,6 @@ claude -p --model sonnet --permission-mode auto --disallowedTools "Write Edit No
   mcp__claude_ai_Gmail__send_message mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread \
   mcp__claude_ai_Gmail__unlabel_thread mcp__claude_ai_Gmail__label_message \
   -- "$(cat "$out/.prompt")" </dev/null >"$out/$day.md"
+grep -q 'PLACEHOLDER\|<message id>' "$out/$day.md" && notify "sent email has a placeholder line"
 tail -1 "$out/$day.md" | grep -q '^SENT ' || notify "email not sent: $(tail -1 "$out/$day.md" | tr -d '"\\\\' | cut -c1-80)"
 echo "$(date '+%F %H:%M') done: $(tail -1 "$out/$day.md")"
