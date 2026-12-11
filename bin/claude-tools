@@ -1,0 +1,22 @@
+#!/bin/sh
+# claude-tools [rm|add] [tool...]: deny (rm) or allow again (add) Claude Code tools in ~/Life's
+# .claude/settings.local.json, so Life sessions start without their schemas. Open sessions pick
+# the change up within seconds, so `! claude-tools add artifacts` works mid-session.
+# No tools: the artifacts connector, ScheduleWakeup and ReportFindings. No args: list what's denied.
+# ponytail: Life only; take the settings path as an argument when another repo wants it.
+f="$HOME/Life/.claude/settings.local.json"
+op="$1"
+[ $# -gt 0 ] && shift
+[ $# -eq 0 ] && set -- artifacts ScheduleWakeup ReportFindings
+[ -f "$f" ] || echo '{}' > "$f"
+t=$(printf '%s\n' "$@" | sed 's/^artifacts$/mcp__claude-artifacts__*/' | jq -R . | jq -cs .)
+case "$op" in
+  rm) q='.permissions.deny = ((.permissions.deny // []) + $t | unique)' ;;
+  add) q='.permissions.deny = ((.permissions.deny // []) - $t)' ;;
+  "") jq -r '.permissions.deny // [] | if length == 0 then "nothing denied" else .[] end' "$f"; exit ;;
+  *) echo "usage: claude-tools [rm|add] [artifacts|<ToolName>...]" >&2; exit 2 ;;
+esac
+new=$(jq --argjson t "$t" "$q" "$f") || exit 1
+# Rewrite in place (not mv): keeps the file Claude Code is watching.
+printf '%s\n' "$new" > "$f"
+jq -r '"denied: " + ((.permissions.deny // []) | if length == 0 then "nothing" else join(", ") end)' "$f"

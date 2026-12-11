@@ -18,6 +18,15 @@ by `setup_claude` (runs in `first-day-install.sh`, or standalone:
 - `claude/hooks/` is a reference library (test-safety guard, scoped lint) to copy into
   project repos' `.claude/hooks/` — not auto-installed.
 
+### Trimming tools from Life sessions
+
+`bin/claude-tools rm` denies the artifacts connector, `ScheduleWakeup` and `ReportFindings` in
+`~/Life/.claude/settings.local.json` (`ScheduleWakeup` and `ReportFindings` measured at 2.6k
+start tokens; artifacts an estimated ~6.5k, loaded only interactively). It reaches sessions and
+launchd runs started in `~/Life`, not ones started inside a worktree, which has no local settings
+file. `claude-tools add [artifacts]` brings them back. Open sessions follow within seconds,
+so `! claude-tools add artifacts` works mid-session. No args lists what's denied.
+
 ### 1Password with Claude
 
 - Install `op` (`brew install 1password-cli`). Agents run it as service accounts whose tokens
