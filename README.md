@@ -21,9 +21,10 @@ by `setup_claude` (runs in `first-day-install.sh`, or standalone:
 ### Trimming tools from Life sessions
 
 `bin/claude-tools rm` denies the artifacts connector, `ScheduleWakeup` and `ReportFindings` in
-`~/Life/.claude/settings.local.json`, so interactive Life sessions start ~9k tokens lighter
-(launchd runs ~2.5k: headless runs never load the artifacts tools); `claude-tools add [artifacts]`
-brings them back. Open sessions follow within seconds,
+`~/Life/.claude/settings.local.json` (`ScheduleWakeup` and `ReportFindings` measured at 2.6k
+start tokens; artifacts an estimated ~6.5k, loaded only interactively). It reaches sessions and
+launchd runs started in `~/Life`, not ones started inside a worktree, which has no local settings
+file. `claude-tools add [artifacts]` brings them back. Open sessions follow within seconds,
 so `! claude-tools add artifacts` works mid-session. No args lists what's denied.
 
 ### 1Password with Claude
