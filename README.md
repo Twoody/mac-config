@@ -58,7 +58,7 @@ Installed by `setup_diskguard` (runs in `first-day-install.sh`, or standalone:
   which looks nothing like a disk problem. Prune commands are in the script's header.
 
 `bin/tymbr-morning.sh` emails the Tymbr morning report (Umami, GA4, Search Console, Sentry, the box's KPI email)
-daily at 06:30 via `launchd/com.twoody.tymbr-morning.plist` (symlinked into `~/Library/LaunchAgents`; fires on
+daily at 06:30, retried hourly to 12:30 while offline or after an API error, via `launchd/com.twoody.tymbr-morning.plist` (symlinked into `~/Library/LaunchAgents`; fires on
 wake), and writes the weekly analytics digest on Mondays. It lives here because the tymbr checkout flips branches.
 Install: `ln -s ~/install-scripts/launchd/com.twoody.tymbr-morning.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.twoody.tymbr-morning.plist`.
 

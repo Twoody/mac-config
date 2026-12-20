@@ -6,9 +6,13 @@
 # Then a Sonnet run pulls Umami and Search Console through the repo's bin/ scripts, CI through gh, and the box's
 # "Cards box report" email (bin/lightsail/daily-report.sh) from Gmail, and mails the report to the owner.
 # Log: ~/Library/Logs/cards-morning.log; reports: ~/Library/Logs/cards-morning/.
+# Retries: launchd also fires it hourly to 12:35. A run stops at once when today's copy is sent or failed for
+# a reason a retry won't fix; while api.anthropic.com is unreachable it logs and leaves the next hour to try (the
+# offline mornings of 2026-12-18 and 2026-12-19 lost the report), and it reruns a copy that ended in an API error.
+# Tests: node --test bin/morning.test.mjs
 # Test: launchctl kickstart -k gui/$(id -u)/com.twoody.cards-morning   (WEEKLY=1 sh <this file> also runs the digest)
 case ${XPC_SERVICE_NAME-} in com.twoody.*) touch "$HOME/Library/Logs/$XPC_SERVICE_NAME.ran" ;; esac  # when launchd last ran this, for the life-hud mod
-PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+PATH=${STUB_BIN:+$STUB_BIN:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # STUB_BIN: the tests' stubs
 export PATH
 exec >>"$HOME/Library/Logs/cards-morning.log" 2>&1
 repo="$HOME/workspace/personal/cards" out="$HOME/Library/Logs/cards-morning" to=tannerlwoody@gmail.com
@@ -17,10 +21,19 @@ cd "$repo" || exit 1
 notify() { osascript -e "display notification \"$1 (see ~/Library/Logs/cards-morning.log)\" with title \"Cards morning report\""; }
 mid() { date -j -v"$1"d -v0H -v0M -v0S +%s000; }   # local midnight $1 days from today, epoch ms
 day=$(date +%F) yday=$(date -v-1d +%F) t0=$(mid -0) y0=$(mid -1) w0=$(mid -7) p0=$(mid -14)
+last_hour=12   # the plist's last hourly try
+if [ -s "$out/$day.md" ]; then   # sent today, or failed in a way a retry won't fix: nothing to do
+  case $(tail -1 "$out/$day.md") in "API Error"*) ;; *) exit 0 ;; esac
+fi
+if ! curl -s -o /dev/null --max-time 20 https://api.anthropic.com/; then
+  echo "$(date '+%F %H:%M') offline: api.anthropic.com unreachable, so the next hourly run retries"
+  [ "$(date +%H)" -lt "$last_hour" ] || notify "not sent today: offline through the last try"
+  exit 0
+fi
 echo "$(date '+%F %H:%M') start"
 
 weekly=; { [ "$(date +%u)" = 1 ] || [ -n "${WEEKLY:-}" ]; } && weekly="- Weekly: read docs/analytics-digests/$day.md if it exists and add its Summary, its Recommended focus and the path."
-if [ -n "$weekly" ]; then
+if [ -n "$weekly" ] && [ ! -s "docs/analytics-digests/$day.md" ]; then   # a retry keeps the digest an earlier try wrote
   claude -p --model opus --permission-mode auto "/analytics-digest Unattended run: nobody is watching, never ask. \
 Use the bin/ scripts; the umami and gsc MCP servers are not configured. Write only docs/analytics-digests/$day.md \
 and don't commit." </dev/null || notify "weekly digest failed"
@@ -88,5 +101,11 @@ claude -p --model sonnet --permission-mode auto --disallowedTools "Write Edit No
   mcp__claude_ai_Gmail__unlabel_thread mcp__claude_ai_Gmail__label_message \
   -- "$(cat "$out/.prompt")" </dev/null >"$out/$day.md"
 grep -q 'PLACEHOLDER\|<message id>' "$out/$day.md" && notify "sent email has a placeholder line"
-tail -1 "$out/$day.md" | grep -q '^SENT ' || notify "email not sent: $(tail -1 "$out/$day.md" | tr -d '"\\\\' | cut -c1-80)"
-echo "$(date '+%F %H:%M') done: $(tail -1 "$out/$day.md")"
+last=$(tail -1 "$out/$day.md")
+case "$last" in
+  SENT*) ;;
+  "API Error"*) if [ "$(date +%H)" -lt "$last_hour" ]; then echo "$(date '+%F %H:%M') API error, so the next hourly run retries"
+    else notify "email not sent: $(echo "$last" | tr -d '"\\\\' | cut -c1-80)"; fi ;;
+  *) notify "email not sent: $(echo "$last" | tr -d '"\\\\' | cut -c1-80)" ;;
+esac
+echo "$(date '+%F %H:%M') done: $last"

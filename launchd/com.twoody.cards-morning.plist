@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Cards morning report, daily 06:35 (bin/cards-morning.sh), five minutes after Tymbr's. StartCalendarInterval (not
+  Cards morning report, daily 06:35 (bin/cards-morning.sh), five minutes after Tymbr's, then hourly to 12:35 as
+  retries, which end at once when the day's report is already sent. StartCalendarInterval (not
   cron) so a run missed while the laptop slept fires on wake. sh -c expands $HOME; see com.twoody.diskguard.plist for why.
 -->
 <plist version="1.0">
@@ -15,12 +16,15 @@
 		<string>"$HOME/install-scripts/bin/cards-morning.sh"</string>
 	</array>
 	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Hour</key>
-		<integer>6</integer>
-		<key>Minute</key>
-		<integer>35</integer>
-	</dict>
+	<array>
+		<dict><key>Hour</key><integer>6</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>11</integer><key>Minute</key><integer>35</integer></dict>
+		<dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>35</integer></dict>
+	</array>
 	<key>StandardErrorPath</key>
 	<string>/tmp/cards-morning.err</string>
 </dict>
