@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cronGapMin, dueRow, failedRow, jobRows, launchctlList, localRow, plistGapMin, routineRow, runStatus, sourceRow } from '../hooks/register'
+import { cronGapMin, dueRow, failedRow, jobRows, launchctlList, localRow, notInstalled, plistGapMin, routineRow, runStatus, sourceRow } from '../hooks/register'
 import type { Row } from '../types'
 
 const text = (r: Row | null) => (r ? `${r.label}: ${r.items.map(i => i.text).join(' · ')}` : null)
@@ -118,6 +118,28 @@ test('local routines: off, a failed exit, and a loaded exit-0 job that stopped r
   const hung = localRow([{ label: 'com.twoody.x', lastMs: now - 4 * 3_600_000, gapMin: 10 }], launchctlList('77\t0\tcom.twoody.x'), now)
   expect(text(hung.row)).toBe('Local Routines: x running 4h')
   expect(hung.problems).toEqual(['x running'])
+})
+
+test('a job whose plist is in a repo but not in LaunchAgents reads off', () => {
+  const tracked = [
+    '.claude/skills/fitness-check/com.twoody.life-fitness.plist',
+    'Status Report/com.twoody.life-status.plist',
+    'launchd/com.twoody.diskguard.plist',
+    'launchd/com.twoody.diskguard.plist',
+    'docs/com.twoody.notes.md',
+    '',
+  ].join('\n')
+  const missing = notInstalled(tracked, ['com.twoody.life-status', 'com.twoody.diskguard'])
+  expect(missing).toEqual([{ label: 'com.twoody.life-fitness' }])
+  const now = Date.parse('2026-12-21T20:00:00Z')
+  const { row, problems } = localRow(
+    [{ label: 'com.twoody.life-status', lastMs: now, gapMin: 660 }, ...missing],
+    launchctlList('-\t0\tcom.twoody.life-status'),
+    now,
+  )
+  expect(text(row)).toBe('Local Routines: fitness off · 1 OK')
+  expect(problems).toEqual(['fitness off'])
+  expect(notInstalled('', ['com.twoody.life-status'])).toEqual([])
 })
 
 test('a row whose check broke says so in red, its reason cut to 40 characters', () => {

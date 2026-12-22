@@ -8,6 +8,7 @@ const SESSIONS = '/Users/tanner/Library/Application Support/Claude/claude-code-s
 const AGENTS = '/Users/tanner/Library/LaunchAgents'
 const LOGS = '/Users/tanner/Library/Logs'
 const LIFE = '/Users/tanner/Life'
+const PLIST_REPOS = [LIFE, '/Users/tanner/install-scripts'] // each keeps its jobs' plists, copied or linked into AGENTS
 const JOBS = `${LIFE}/Personal/Job Hunts`
 const HEALTH = '/Users/tanner/Library/Caches/job-fit-sweep-events/health.json' // job-fit-sweep-events' events.mjs writes it
 const NODE = '/opt/homebrew/bin/node' // absolute: the desktop app's PATH may lack Homebrew
@@ -141,6 +142,13 @@ export function localRow(jobs: Job[], loaded: ReturnType<typeof launchctlList>, 
     return late ? { name, problem: 'stale', age: ago ?? 'never', tone: 'warning' } : { name }
   })
   return summarize('local', checks)
+}
+
+// Jobs with a plist in a repo but none in LaunchAgents, from `git ls-files`: never loaded, so localRow reads them `off`.
+// life-fitness ran on nothing for 11 days from 2026-12-10, its plist merged but never copied, behind an all-OK row.
+export function notInstalled(tracked: string, installed: string[]): Job[] {
+  const labels = tracked.split('\n').flatMap(p => /(?:^|\/)(com\.twoody\.[^/]+)\.plist$/.exec(p)?.[1] ?? [])
+  return [...new Set(labels)].filter(l => !installed.includes(l)).map(label => ({ label }))
 }
 
 // ponytail: calibration knob, the days a source read by a model run may go with no new row before it reads quiet:
@@ -331,7 +339,11 @@ async function launchdJobs($: EngineInterface): Promise<Job[]> {
 }
 
 async function refreshLocal($: EngineInterface) {
-  const jobs = await launchdJobs($)
+  const installed = await launchdJobs($)
+  const tracked = await Promise.all(
+    PLIST_REPOS.map(r => run($, ['/usr/bin/git', '-C', r, 'ls-files', '*com.twoody.*.plist'], { timeoutMs: 10_000 })),
+  )
+  const jobs = [...installed, ...notInstalled(tracked.join('\n'), installed.map(j => j.label))]
   if (jobs.length === 0) return setRow($, 'local', null)
   const local = localRow(jobs, launchctlList(await run($, ['/bin/launchctl', 'list'], { timeoutMs: 10_000 })), await $.clock.now())
   await setRow($, 'local', local.row)
