@@ -1,5 +1,10 @@
 - don't make extensive md files for everything
 
+## Shell and scheduling
+- This is macOS: the `timeout` command is not available by default, and shell aliases can shadow standard
+  commands. Use `command <name>` or full paths in check scripts.
+- Do not put a new skill or script on a recurring schedule unless I explicitly ask. Propose the schedule first.
+
 ## Debugging discipline
 - Before editing any fix: gather evidence and state a root-cause hypothesis. No code changes
   until the cause is established — wrong-hypothesis first fixes cost more than the investigation.
@@ -34,6 +39,11 @@
 - Any local job expected to exceed ~45 minutes (builds, prerenders, full sweeps): detach with
   `nohup … & disown` from a quick foreground command — background Bash tasks are killed at ~1h
   regardless of health — or split into shorter runs.
+
+## Waiting on CI and deploys
+- When waiting on CI or a deploy, name the exact run you are waiting on. If it stays queued unexpectedly,
+  check githubstatus.com and tell me right away instead of waiting for me to ask. Do not estimate a
+  completion time during an outage.
 
 ## Parallel subagents
 - Follow the /sdd contract (~/.claude/commands/sdd.md): strictly disjoint file scopes per agent,
